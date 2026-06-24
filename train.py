@@ -82,23 +82,30 @@ def main(cfg: DictConfig):
     # Logging
     # ------------
     wandb_config = config['wandb']
-    wandb_runpath = wandb_config['wandb_runpath']
-    if wandb_runpath is None:
-        wandb_id = wandb.util.generate_id()
-        print(f'new run: generating id {wandb_id}')
+    wandb_mode = os.environ.get('WANDB_MODE', '')
+    if wandb_mode in ('offline', 'disabled'):
+        # Use CSV logger when WandB is offline/unavailable
+        from pytorch_lightning.loggers import CSVLogger
+        logger = CSVLogger(save_dir='./logs', name=wandb_config.get('group_name', 'training'))
+        print(f'Using CSVLogger (WANDB_MODE={wandb_mode})')
     else:
-        wandb_id = Path(wandb_runpath).name
-        print(f'using provided id {wandb_id}')
-    logger = WandbLogger(
-        project=wandb_config['project_name'],
-        group=wandb_config['group_name'],
-        wandb_id=wandb_id,
-        log_model=True,
-        save_last_only_final=False,
-        save_code=True,
-        config_args=config)
+        wandb_runpath = wandb_config['wandb_runpath']
+        if wandb_runpath is None:
+            wandb_id = wandb.util.generate_id()
+            print(f'new run: generating id {wandb_id}')
+        else:
+            wandb_id = Path(wandb_runpath).name
+            print(f'using provided id {wandb_id}')
+        logger = WandbLogger(
+            project=wandb_config['project_name'],
+            group=wandb_config['group_name'],
+            wandb_id=wandb_id,
+            log_model=True,
+            save_last_only_final=False,
+            save_code=True,
+            config_args=config)
     resume_path = None
-    if wandb_config['artifact_name'] is not None:
+    if hasattr(logger, 'get_checkpoint') and wandb_config['artifact_name'] is not None:
         artifact_runpath = wandb_config['artifact_runpath']
         if artifact_runpath is None:
             artifact_runpath = wandb_runpath
@@ -120,11 +127,16 @@ def main(cfg: DictConfig):
     # ------------
     # Other Callbacks
     # ------------
-    image_callback = WandBImageLoggingCallback(config['logging'])
+    if hasattr(logger, 'experiment'):  # WandB logger
+        image_callback = WandBImageLoggingCallback(config['logging'])
+    else:
+        image_callback = None
 
     callback_list = None
     if config['debugging']['profiler'] is None:
-        callback_list = [checkpoint_callback, image_callback]
+        callback_list = [checkpoint_callback]
+        if image_callback is not None:
+            callback_list.append(image_callback)
         if config['training']['lr_scheduler']['use']:
             callback_list.append(LearningRateMonitor(logging_interval='step'))
     # ------------
@@ -141,7 +153,8 @@ def main(cfg: DictConfig):
     # ------------
     # Training
     # ------------
-    logger.watch(net, log='all', log_freq=int(config['logging']['log_every_n_steps']), log_graph=True)
+    if hasattr(logger, 'watch'):
+        logger.watch(net, log='all', log_freq=int(config['logging']['log_every_n_steps']), log_graph=True)
 
     gradient_clip_val = config['training']['gradient_clip_val']
     if gradient_clip_val is not None and gradient_clip_val > 0:

@@ -220,13 +220,20 @@ class WandbLogger(Logger):
     def _get_public_run(self):
         if self._public_run is None:
             experiment = self.experiment
+            if experiment._entity is None:
+                return None  # offline mode, no public run available
             runpath = experiment._entity + '/' + experiment._project + '/' + experiment._run_id
-            api = wandb.Api()
-            self._public_run = api.run(path=runpath)
+            try:
+                api = wandb.Api()
+                self._public_run = api.run(path=runpath)
+            except Exception:
+                return None
         return self._public_run
 
     def _num_logged_artifact(self):
         public_run = self._get_public_run()
+        if public_run is None:
+            return 0
         return len(public_run.logged_artifacts())
 
     def _scan_and_log_checkpoints(self, checkpoint_callback: "ReferenceType[ModelCheckpoint]", save_last: bool) -> None:
