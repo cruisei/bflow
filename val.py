@@ -1,3 +1,4 @@
+"""验证入口 / Validation Entry Point — 加载 checkpoint 并评估."""
 import os
 from pathlib import Path
 
@@ -55,7 +56,16 @@ def main(config: DictConfig):
     # Model
     # ------------
 
-    module = RAFTSplineModule.load_from_checkpoint(str(ckpt_path), **{'config': config})
+    # Load checkpoint manually — Lightning 2.1.3 doesn't pass weights_only to torch.load
+    ckpt = torch.load(str(ckpt_path), map_location='cuda:0' if torch.cuda.is_available() else 'cpu',
+                      weights_only=False)
+    # Disable torch.compile for loading — compiled modules have _orig_mod prefix mismatch
+    config['model']['use_compile'] = False
+    module = RAFTSplineModule(config)
+    # Strip 'net.' prefix from state dict keys (Lightning wraps the model in self.net)
+    state_dict = {k[4:] if k.startswith('net.') else k: v for k, v in ckpt['state_dict'].items()}
+    module.net.load_state_dict(state_dict, strict=True)
+    module.net = module.net.cuda()
 
     # ---------------------
     # Callbacks and Misc
@@ -73,7 +83,7 @@ def main(config: DictConfig):
     )
 
     with torch.inference_mode():
-        trainer.validate(model=module, datamodule=data_module, ckpt_path=str(ckpt_path))
+        trainer.validate(model=module, datamodule=data_module)
 
 
 if __name__ == '__main__':

@@ -1,3 +1,4 @@
+"""DSEC 序列管理 / Sequence Management — 数据序列的加载与索引."""
 from pathlib import Path
 from typing import Type
 

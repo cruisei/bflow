@@ -1,8 +1,12 @@
+"""事件表示转换 / Event Representation Conversion.
+将原始事件转换为体素网格 (voxel grid) 等表示形式。
+"""
+
 import math
 from typing import Optional
 
 import torch
-torch.set_num_threads(1) # intraop parallelism (this can be a good option)
+torch.set_num_threads(1) # 单线程 intraop 并行 (事件处理效率优化)
 torch.set_num_interop_threads(1) # interop parallelism
 
 

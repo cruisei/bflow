@@ -28,6 +28,7 @@ class RAFTSplineModule(pl.LightningModule):
 
         self.train_params = config['training']
         self.train_with_multi_loss = self.train_params['multi_loss']
+        self.cycle_weight = float(config['training'].get('cycle_consistency_weight', 0.0))
 
         single_metrics = MetricCollection({
             'epe': EPE(),
@@ -105,11 +106,26 @@ class RAFTSplineModule(pl.LightningModule):
 
             self.log('train/l1_seq_loss', l1_seq_loss, logger=True, on_epoch=True)
 
+            # Cycle consistency loss (self-supervised — no GT needed)
+            if self.cycle_weight > 0:
+                from models.raft_utils.utils import coords_grid
+                from utils.losses import cycle_consistency_loss
+                N, _, H, W = ev_repr.shape
+                coords0 = coords_grid(N, H, W, device=ev_repr.device)
+                cycle_loss = cycle_consistency_loss(
+                    bezier_up_predictions[-1], coords0,
+                    t_mid=0.5, t_end=1.0, detach_mid=True
+                )
+                self.log('train/cycle_loss', cycle_loss, logger=True, on_epoch=True)
+                total_loss = l1_seq_loss + self.cycle_weight * cycle_loss
+            else:
+                total_loss = l1_seq_loss
+
             train_metrics = self.train_single_metrics(forward_flow_preds[-1], forward_flow_gt, forward_flow_gt_valid)
             self.log_dict(train_metrics, logger=True, on_epoch=True)
 
             output.update({
-                'loss': l1_seq_loss, # required
+                'loss': total_loss, # required
                 'pred': forward_flow_preds[-1],
                 'gt': forward_flow_gt,
                 'gt_valid': forward_flow_gt_valid,
@@ -133,9 +149,13 @@ class RAFTSplineModule(pl.LightningModule):
 
             timestamp_eval_lst = list()
             for timestamp_batch in forward_flow_ts:
-                # HACK: assume that timestamps are essentially the same along the batch dim
-                ts_mean_diff = (timestamp_batch[1:] - timestamp_batch[:-1]).abs().mean().item()
-                assert 0 <= ts_mean_diff < 0.001
+                # HACK: assume that timestamps are essentially the same along the batch dim.
+                # Only check when batch_size > 1 (multiple samples to compare).
+                if isinstance(timestamp_batch, torch.Tensor) and timestamp_batch.numel() > 1:
+                    ts_mean_diff = (timestamp_batch[1:] - timestamp_batch[:-1]).abs().mean().item()
+                else:
+                    ts_mean_diff = 0.0
+                assert 0 <= ts_mean_diff < 0.001, ts_mean_diff
                 timestamp_eval_lst.append(timestamp_batch[0].item())
             # outer list -> iteration, inner list -> eval times
             forward_flow_preds = list()
@@ -271,7 +291,10 @@ class RAFTSplineModule(pl.LightningModule):
             timestamp_eval_lst = list()
             for timestamp_batch in forward_flow_ts:
                 # HACK: check that timestamps are essentially the same
-                ts_mean_diff = (timestamp_batch[1:] - timestamp_batch[:-1]).abs().mean().item()
+                if len(timestamp_batch) > 1:
+                    ts_mean_diff = (timestamp_batch[1:] - timestamp_batch[:-1]).abs().mean().item()
+                else:
+                    ts_mean_diff = 0.0
                 assert 0 <= ts_mean_diff < 0.001, ts_mean_diff
                 timestamp = timestamp_batch[0].item()
 

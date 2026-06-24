@@ -1,5 +1,12 @@
+"""训练入口 / Training Entry Point — Hydra 配置 + PyTorch Lightning Trainer."""
 import os
 from pathlib import Path
+
+# Triton compiler paths (conda gcc for torch.compile)
+if 'CC' not in os.environ:
+    os.environ['CC'] = '/home/zzy/miniforge3/envs/bflow/bin/x86_64-conda-linux-gnu-gcc'
+if 'CXX' not in os.environ:
+    os.environ['CXX'] = '/home/zzy/miniforge3/envs/bflow/bin/x86_64-conda-linux-gnu-g++'
 
 os.environ['CUDA_DEVICE_ORDER'] = 'PCI_BUS_ID'
 os.environ["OMP_NUM_THREADS"] = "1"
@@ -156,7 +163,7 @@ def main(cfg: DictConfig):
         sync_batchnorm=True if ddp_active else False,
         devices=gpus,
         logger=logger,
-        precision=32,
+        precision='16-mixed',
         max_epochs=int(config['training']['max_epochs']),
         max_steps=int(config['training']['max_steps']),
         profiler=config['debugging']['profiler'],

@@ -1,3 +1,4 @@
+"""MultiFlow 数据集提供者 / MultiFlow Dataset Provider — 训练/验证数据加载."""
 import copy
 from pathlib import Path
 from typing import Dict, Any

@@ -1,3 +1,18 @@
+"""
+迭代更新模块 / Iterative Update Module (BFlow TPAMI 2024, Section 6)
+═════════════════════════════════════════════════════════════════════
+
+组件 / Components:
+  BezierHead         — 将 GRU 隐藏状态映射为 Δ贝塞尔参数 (2×degree 通道)
+  SepConvGRU         — 可分离卷积 GRU (1×5 水平 + 5×1 垂直)
+  BasicMotionEncoder — 编码相关特征 + 贝塞尔参数 → 运动特征
+  BasicUpdateBlock   — 完整的单次迭代更新: 编码 → GRU → Bezier
+
+数据流 / Data Flow:
+  (net, inp, corr, bezier) → motion_encoder → [inp + motion] → GRU
+  → (new_net, up_mask, delta_bezier)
+"""
+
 from typing import Dict, Any, Optional
 
 import torch
@@ -6,9 +21,14 @@ import torch.nn.functional as F
 
 
 class BezierHead(nn.Module):
+    """贝塞尔头: 隐藏状态 → Δ控制点 / Hidden state → control point deltas.
+
+    输出维度 = bezier_degree × 2（每个控制点有 x, y 两个分量）。
+    degree=2 → 4 通道, degree=10 → 20 通道。
+    """
     def __init__(self, bezier_degree: int, input_dim=128, hidden_dim=256):
         super().__init__()
-        output_dim = bezier_degree * 2
+        output_dim = bezier_degree * 2  # 每个控制点 (x,y) / (x,y) per control point
         # TODO: figure out if we need to increase the capacity of this head due to bezier curves
         self.conv1 = nn.Conv2d(input_dim, hidden_dim, 3, padding=1)
         self.conv2 = nn.Conv2d(hidden_dim, output_dim, 3, padding=1)
@@ -19,6 +39,11 @@ class BezierHead(nn.Module):
 
 
 class SepConvGRU(nn.Module):
+    """可分离卷积 GRU / Separable Convolution GRU.
+
+    用 1×5 + 5×1 分离卷积替代全卷积 GRU 的门控计算，减少参数量。
+    有效感受野: 5×5 像素 (1/8 分辨率)。
+    """
     def __init__(self, hidden_dim=128, input_dim=192+128):
         super().__init__()
         self.convz1 = nn.Conv2d(hidden_dim+input_dim, hidden_dim, (1,5), padding=(0,2))
@@ -31,14 +56,15 @@ class SepConvGRU(nn.Module):
 
 
     def forward(self, h, x):
-        # horizontal
+        """GRU 前向: 水平 1×5 → 垂直 5×1 / Two-pass separable GRU."""
+        # 水平方向 (1×5 卷积) / horizontal pass
         hx = torch.cat([h, x], dim=1)
-        z = torch.sigmoid(self.convz1(hx))
-        r = torch.sigmoid(self.convr1(hx))
-        q = torch.tanh(self.convq1(torch.cat([r*h, x], dim=1)))
-        h = (1-z) * h + z * q
+        z = torch.sigmoid(self.convz1(hx))     # 更新门 / update gate
+        r = torch.sigmoid(self.convr1(hx))     # 重置门 / reset gate
+        q = torch.tanh(self.convq1(torch.cat([r*h, x], dim=1)))  # 候选激活 / candidate
+        h = (1-z) * h + z * q                  # 混合 / blend
 
-        # vertical
+        # 垂直方向 (5×1 卷积) / vertical pass
         hx = torch.cat([h, x], dim=1)
         z = torch.sigmoid(self.convz2(hx))
         r = torch.sigmoid(self.convr2(hx))
@@ -48,6 +74,13 @@ class SepConvGRU(nn.Module):
         return h
 
 class BasicMotionEncoder(nn.Module):
+    """运动编码器: 相关特征 + 贝塞尔参数 → 运动特征 / Encode correlation + bezier → motion.
+
+    两条并行路径:
+      - 相关路径: 1×1 Conv(256) → 3×3 Conv(192) — 处理匹配代价
+      - 贝塞尔路径: 7×7 Conv(128) → 3×3 Conv(64) — 处理当前流估计
+      - 拼接 + 跳跃连接: 原始贝塞尔参数拼回输出 (残差连接)
+    """
     def __init__(self, model_params: Dict[str, Any], output_dim: int=128):
         super().__init__()
         cor_planes = self._num_cor_planes(model_params['correlation'], model_params['use_boundary_images'], model_params['use_events'])
@@ -98,6 +131,10 @@ class BasicMotionEncoder(nn.Module):
 
 
 class BasicUpdateBlock(nn.Module):
+    """单次迭代更新块 / Single iteration update block.
+
+    流程: motion_encoder → concat(inp, motion) → GRU → BezierHead + mask
+    """
     def __init__(self, model_params: Dict[str, Any], hidden_dim: int=128):
         super().__init__()
         motion_encoder_output_dim = model_params['motion']['dim']

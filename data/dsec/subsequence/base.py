@@ -1,3 +1,4 @@
+"""DSEC 子序列基类 / Subsequence Base — 事件流子窗口的抽象定义."""
 import os
 from pathlib import Path
 from typing import List, Optional

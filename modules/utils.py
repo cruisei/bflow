@@ -1,3 +1,4 @@
+"""模块工具 / Module Utilities — 张量分离装饰器、事件表示压缩、输入填充."""
 from collections.abc import Mapping
 from functools import wraps
 

@@ -1,6 +1,6 @@
-"""
-This is a modified version of the Pytorch Lightning logger
-"""
+"""WandB 日志记录器 / Weights & Biases Logger — 训练指标与 checkpoint 管理.
+基于 PyTorch Lightning 的 WandB logger 修改版本 / Modified Pytorch Lightning logger."""
+
 
 import time
 from argparse import Namespace

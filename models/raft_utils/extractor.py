@@ -1,8 +1,16 @@
+"""
+特征提取网络 / Feature Extraction Network (BFlow TPAMI 2024, Section 4)
+══════════════════════════════════════════════════════════════════════
+ResNet 风格编码器: Conv7x7(s=2) → 3×ResBlock → Conv1x1 → 8x 下采样
+用于事件特征 (fnet_ev)、图像特征 (fnet_img) 和上下文 (cnet)。
+"""
+
 import torch
 import torch.nn as nn
 
 
 class ResidualBlock(nn.Module):
+    """残差块 / Residual block with InstanceNorm + skip connection."""
     def __init__(self, in_planes, planes, norm_fn='group', stride=1):
         super(ResidualBlock, self).__init__()
 

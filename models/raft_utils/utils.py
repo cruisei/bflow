@@ -1,3 +1,4 @@
+"""RAFT 工具 / RAFT Utilities — 双线性采样器、凸组合上采样、坐标网格生成."""
 import torch
 import torch.nn.functional as F
 

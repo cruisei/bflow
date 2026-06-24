@@ -1,3 +1,4 @@
+"""MultiFlow 样本加载 / MultiFlow Sample Loading — 单个样本的 HDF5 读取."""
 from pathlib import Path
 from typing import Dict
 

@@ -1,3 +1,4 @@
+"""通用工具 / General Utilities — checkpoint 回调、CPU 传输装饰器等."""
 import numbers
 from functools import wraps
 from typing import Any, Dict, Union, List

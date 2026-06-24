@@ -1,3 +1,4 @@
+"""训练日志回调 / Training Logging Callback — 光流可视化 + 贝塞尔曲线图像日志."""
 import random
 from typing import Dict, Union, Any, Optional, List
 

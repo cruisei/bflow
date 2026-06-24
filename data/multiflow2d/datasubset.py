@@ -1,3 +1,4 @@
+"""MultiFlow 数据子集 / MultiFlow Data Subset — 序列筛选与索引."""
 from pathlib import Path
 from typing import Optional, List
 

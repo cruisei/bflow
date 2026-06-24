@@ -1,3 +1,4 @@
+"""可视化工具 / Visualization Utilities — 贝塞尔曲线绘制、光流对比图生成."""
 import io
 import math
 from typing import List, Optional, Union

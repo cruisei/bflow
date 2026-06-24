@@ -1,3 +1,4 @@
+"""通用工具 / Generic Utilities — HDF5 读写、图像加载等."""
 from pathlib import Path
 from typing import Union
 

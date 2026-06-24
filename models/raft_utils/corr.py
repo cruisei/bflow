@@ -1,3 +1,17 @@
+"""
+相关体计算与查找 / Correlation Volume & Lookup (BFlow TPAMI 2024, Section 5)
+══════════════════════════════════════════════════════════════════════════
+
+组件 / Components:
+  CorrData                      — 相关体数据容器 + 金字塔下采样
+  CorrComputation               — 点积相关计算 (fmap1^T @ fmap2)
+  CorrBlockParallelMultiTarget  — 多目标并行相关查找 (核心创新)
+
+多目标查找 / Multi-Target Lookup:
+  参考帧与 4 个中间时刻的特征图分别计算相关 → 构建金字塔 → 每次迭代
+  在 (2r+1)×(2r+1) 邻域内双线性采样相关特征。
+"""
+
 from __future__ import annotations
 
 from typing import Union, List, Tuple, Optional
@@ -11,6 +25,7 @@ from models.raft_utils.utils import bilinear_sampler
 
 
 class CorrData:
+    """相关体数据容器 / Correlation volume data container."""
     def __init__(self,
                  corr: th.Tensor,
                  batch_size: int):
@@ -125,6 +140,10 @@ class CorrData:
         return out
 
 class CorrComputation:
+    """相关体计算: fmap1^T @ fmap2 / Dot-product correlation computation.
+
+    支持 1→N (一个参考帧对多个目标) 和 M→N (多个参考帧对多个目标)。
+    """
     def __init__(self,
                  fmap1: Union[th.Tensor, List[th.Tensor]],
                  fmap2: Union[th.Tensor, List[th.Tensor]],
@@ -262,9 +281,13 @@ class CorrComputation:
         return corr_data
 
     def _corr_dot_prod_util(self, fmap1: th.Tensor, fmap2: th.Tensor) -> CorrData:
-        # corr: num_targets_sum, batch, ht*wd, ht*wd
+        """点积相关核心 / Dot-product correlation core.
+
+        公式: corr = fmap1^T @ fmap2 / √dim
+        输出: (num_targets, batch*H*W, 1, H, W) 相关体
+        """
         corr = fmap1.transpose(-1, -2) @ fmap2
-        corr = corr / th.sqrt(th.tensor(self.dim, device=corr.device).float())
+        corr = corr / th.sqrt(th.tensor(self.dim, device=corr.device).float())  # 归一化
         corr = corr.view(self.num_targets_overall, self.batch * self.height * self.width, 1, self.height, self.width)
 
         out = CorrData(corr=corr, batch_size=self.batch)
@@ -273,6 +296,13 @@ class CorrComputation:
 
 
 class CorrBlockParallelMultiTarget:
+    """多目标并行相关查找 / Multi-target parallel correlation lookup.
+
+    这是 BFlow 区别于原始 RAFT 的关键设计之一:
+    - 构建金字塔: 每个目标维护多个尺度的相关体
+    - 每次查找: 在所有目标的 (2r+1)×(2r+1) 邻域采样相关特征
+    - 拼接所有目标、所有金字塔层的查找结果作为运动编码器输入
+    """
     def __init__(self,
                  corr_computation_events: Optional[CorrComputation]=None,
                  corr_computation_frames: Optional[CorrComputation]=None,

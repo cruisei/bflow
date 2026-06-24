@@ -1,3 +1,4 @@
+"""DSEC 两步子序列 / Two-step Subsequence — 过去+现在事件窗口."""
 from pathlib import Path
 from typing import List
 

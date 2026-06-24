@@ -1,3 +1,4 @@
+"""CUDA 计时器 / CUDA Timers — GPU 各阶段耗时统计."""
 import atexit
 import time
 

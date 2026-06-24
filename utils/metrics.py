@@ -1,3 +1,4 @@
+"""评估指标 / Evaluation Metrics — EPE (端点误差), AE (角度误差), NPE (N像素异常值)."""
 import math
 from typing import List, Optional
 

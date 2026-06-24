@@ -1,3 +1,4 @@
+"""DSEC 事件切片器 / Event Slicer — 将事件流切割为时间窗口."""
 import math
 from typing import Dict, Tuple
 
@@ -102,6 +103,9 @@ class EventSlicer:
             time_start_us: int,
             time_end_us: int) -> Tuple[int, int]:
         """Compute index offset of start and end timestamps in microseconds
+
+        Uses binary search (np.searchsorted) for O(log N) instead of linear scan.
+
         Parameters
         ----------
         time_array:     timestamps (in us) of the events
@@ -122,7 +126,6 @@ class EventSlicer:
 
         assert time_array.ndim == 1
 
-        idx_start = -1
         if time_array[-1] < time_start_us:
             # This can happen in extreme corner cases. E.g.
             # time_array[0] = 1016
@@ -132,21 +135,10 @@ class EventSlicer:
 
             # Return same index twice: array[x:x] is empty.
             return time_array.size, time_array.size
-        else:
-            # TODO(magehrig): use binary search for speedup
-            for idx_from_start in range(0, time_array.size, 1):
-                if time_array[idx_from_start] >= time_start_us:
-                    idx_start = idx_from_start
-                    break
-        assert idx_start >= 0
 
-        idx_end = time_array.size
-        # TODO(magehrig): use binary search for speedup
-        for idx_from_end in range(time_array.size - 1, -1, -1):
-            if time_array[idx_from_end] >= time_end_us:
-                idx_end = idx_from_end
-            else:
-                break
+        # Binary search: first index where time_array[idx] >= target
+        idx_start = np.searchsorted(time_array, time_start_us, side='left')
+        idx_end = np.searchsorted(time_array, time_end_us, side='left')
 
         assert time_array[idx_start] >= time_start_us
         if idx_end < time_array.size:

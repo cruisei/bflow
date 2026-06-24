@@ -1,5 +1,7 @@
+"""光流可视化 / Optical Flow Visualization — 将 2D 光流场渲染为彩色图.
+来源: https://github.com/tomrunia/OpticalFlow_Visualization (MIT License).
+"""
 # From: https://github.com/tomrunia/OpticalFlow_Visualization
-#
 # MIT License
 #
 # Copyright (c) 2018 Tom Runia

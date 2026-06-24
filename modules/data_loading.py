@@ -1,3 +1,6 @@
+"""数据加载模块 / Data Loading Module — PyTorch Lightning DataModule.
+管理 DSEC 和 MultiFlow 两种数据集的训练/验证/测试数据加载。
+"""
 import os
 from typing import Dict, Any, Union
 
@@ -40,16 +43,19 @@ class DataModule(pl.LightningDataModule):
         assert self.num_workers >= 0
 
         nbins_context = config['model']['num_bins']['context']
+        nbins_correlation = config['model']['num_bins'].get('correlation')
+        if nbins_correlation is None:
+            nbins_correlation = nbins_context  # backward compat: default to equal
 
         if dataset_type == self.DSEC_STR:
-            dataset_provider = DatasetProviderDSEC(dataset_params, nbins_context)
+            dataset_provider = DatasetProviderDSEC(dataset_params, nbins_context, nbins_correlation)
         elif dataset_type == self.MULTIFLOW2D_REGEN_STR:
             dataset_provider = DatasetProviderMULTIFLOW2D(dataset_params, nbins_context)
         else:
             raise NotImplementedError
         self.train_dataset = dataset_provider.get_train_dataset()
         if dataset_type == self.DSEC_STR:
-            self.val_dataset = None
+            self.val_dataset = dataset_provider.get_val_dataset()
             self.test_dataset = dataset_provider.get_test_dataset()
         else:
             self.val_dataset = dataset_provider.get_val_dataset()
