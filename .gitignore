@@ -177,3 +177,4 @@ wandb/
 # IDE
 .vscode/
 .idea/
+logs/

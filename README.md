@@ -223,6 +223,21 @@ python val.py model=raft-spline dataset=multiflow_regen \
 
 > 原 PyTorch 2.1 在 Blackwell 兼容模式下推理 76.8ms。升级 2.7 + AMP + compile 后降至 40.2ms (1.9x)。
 
+### 5.5 DSEC 从头训练基线 (250k steps)
+
+从头训练 DSEC Events-only 模型（无预训练），250,000 步，DSEC train (18 序列, 140 GB)。使用原论文配置 `E_LU4_BD2_lowpyramid`，AMP + torch.compile，3.1 it/s，22.5 小时完成。
+
+| 里程碑 | Step | EPE | L1 Loss |
+|--------|------|-----|---------|
+| 初始 | 10,000 | 0.98 | 5.95 |
+| 中期 | 50,000 | 0.65 | 3.86 |
+| 收敛 | 100,000 | 0.43 | 2.62 |
+| 稳定 | 150,000 | 0.40 | 2.36 |
+| 最终 | 250,000 | 0.42 | 2.47 |
+| **最佳** | **192,999** | **0.28** | **1.72** |
+
+> 最终 AE: 3.63°。EPE 从初始 1.75 改善 84%。训练稳定，checkpoint 保存在 `logs/baseline_l1/`。
+
 ---
 
 ## 6. 实验改进：Cycle Consistency
