@@ -240,14 +240,29 @@ python val.py model=raft-spline dataset=multiflow_regen \
 
 ### 5.6 DSEC Cycle Consistency 从头训练 (250k steps)
 
-使用相同配置，加入 Cycle Consistency Loss (λ=0.1) 从头训练。L1 只在 t=1.0 做监督，Cycle 自监督约束中间时刻自洽性。
+使用相同配置，加入 Cycle Consistency Loss 从头训练。L1 只在 t=1.0 做监督，Cycle 自监督约束中间时刻自洽性。
 
-| 实验 | λ | 结果 |
-|------|------|------|
-| 第一次尝试 | 0.3 | 训练不稳定，多次梯度爆炸 (EPE 跳至 397)，手动停止 |
-| 第二次尝试 | 0.1 | 训练完成 250k 步，但 EPE 在 30000 步达到 0.90 后持续上升到 2.45 (80000 步)，Cycle Loss 也未能收敛。最终效果不及基线 |
+**训练过程对比**:
 
-> **诚实结论**: Cycle Consistency 在真实数据从头训练中未带来改善。与合成数据 (30-50% 改善) 和 MultiFlow 微调 (+5.4%) 形成对比。从头训练时 L1 锚点 (仅 t=1) 与 Cycle 约束 (t_mid=0.5) 的梯度竞争导致训练不稳定。Cycle 更适合**微调预训练模型**或**密集 GT 补充**场景，不适合稀疏 GT 的从头训练。完整讨论见 §6。
+![Cycle vs Baseline EPE comparison](analysis_cycle_vs_baseline.png)
+
+| 指标 | 基线 (L1 only) | Cycle (L1 + CL, λ=0.1) |
+|------|---------------|------------------------|
+| 最佳 EPE | **0.28** @ 193k | 0.56 @ 64k |
+| Cycle 优于基线时间 | — | **仅 12%** 的训练步 |
+| 训练稳定性 | 0 spikes | **2 spikes** (EPE 跳跃至 17→397) |
+| 收敛趋势 | 单调下降 | 先降后升 (30k 步后发散) |
+| 最终状态 | 稳定 @ 0.42 | EPE 持续上升至 2.45 (80k 步后 CSV 损坏) |
+
+**失败原因分析**:
+
+1. **梯度冲突** — L1 仅监督 t=1.0 (P2 控制点)，Cycle 监督 t_mid=0.5 (涉及 P1 和 P2)。从头训练时两者方向相反：L1 拉 P2 到 GT，Cycle 拉 P1→P2 保持自洽。随机初始化的 P1 被 Cycle 拉扯到错误方向，引发梯度震荡，导致 EPE 在 30k 步后持续上升。
+
+2. **低阶 Bezier (degree=2)** — DSEC 仅 3 个控制点 (P0,P1,P2)。Cycle 约束 t_mid=0.5 直接与 L1 约束 t_end=1.0 竞争，几乎没有"曲线内部冗余"来缓冲。对比 MultiFlow (degree=10, 11 个点)，高阶曲线有更多自由度同时满足两个约束。
+
+3. **从头训练 vs 微调** — 微调时模型已有合理的特征表示，Cycle 只需微调控制点。从头训练时编码器和 GRU 都在随机状态，Cycle 的梯度噪声干扰了关键的前 50k 步基础学习。
+
+> **结论**: Cycle Consistency 在真实数据从头训练中未带来改善。与合成数据 (30-50%) 和 MultiFlow 微调 (+5.4%) 形成对比。Cycle 的适用条件是**已有合理特征表示**（预训练模型），不适合稀疏 GT 的从头训练场景。完整分析图表见 `analysis_cycle_vs_baseline.png`。
 
 ---
 
