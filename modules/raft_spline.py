@@ -29,6 +29,7 @@ class RAFTSplineModule(pl.LightningModule):
         self.train_params = config['training']
         self.train_with_multi_loss = self.train_params['multi_loss']
         self.cycle_weight = float(config['training'].get('cycle_consistency_weight', 0.0))
+        self.cm_weight = float(config['training'].get('cm_loss_weight', 0.0))
 
         single_metrics = MetricCollection({
             'epe': EPE(),
@@ -120,6 +121,14 @@ class RAFTSplineModule(pl.LightningModule):
                 total_loss = l1_seq_loss + self.cycle_weight * cycle_loss
             else:
                 total_loss = l1_seq_loss
+
+            # Contrast maximization loss (self-supervised — photometric)
+            if self.cm_weight > 0:
+                from utils.losses import contrast_maximization_loss
+                cm_loss = contrast_maximization_loss(
+                    ev_repr_current, bezier_up_predictions[-1])
+                self.log('train/cm_loss', cm_loss, logger=True, on_epoch=True)
+                total_loss = total_loss + self.cm_weight * cm_loss
 
             train_metrics = self.train_single_metrics(forward_flow_preds[-1], forward_flow_gt, forward_flow_gt_valid)
             self.log_dict(train_metrics, logger=True, on_epoch=True)

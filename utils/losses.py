@@ -317,3 +317,195 @@ def spatial_smoothness_loss(bezier, edge_weight: Optional[th.Tensor] = None,
         loss = loss_x + loss_y
 
     return loss
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# 对比度最大化损失 / Contrast Maximization Loss
+# ═══════════════════════════════════════════════════════════════════════
+#
+# 论文出处: Shiba et al. ECCV 2022 / TPAMI 2024
+#   "Secrets of Event-Based Optical Flow, Depth and Ego-Motion Estimation
+#    by Contrast Maximization"
+#
+# 核心思想: 光流正确 → 事件投影后对齐 → IWE 边缘清晰 → 对比度高
+#
+# BFlow 的 Bezier 参数化可查任意时刻流量，投影比标准光流（匀速假设）更精确。
+
+
+def _gaussian_kernel(sigma: float = 1.0, truncate: float = 3.0) -> th.Tensor:
+    """生成 2D 高斯卷积核 / Generate 2D Gaussian convolution kernel."""
+    radius = int(truncate * sigma + 0.5)
+    size = 2 * radius + 1
+    coords = th.arange(size, dtype=th.float32) - radius
+    gauss_1d = th.exp(-0.5 * (coords / sigma) ** 2)
+    gauss_1d = gauss_1d / gauss_1d.sum()
+    kernel_2d = gauss_1d[:, None] @ gauss_1d[None, :]
+    return kernel_2d.view(1, 1, size, size)
+
+
+def _gaussian_blur(image: th.Tensor, sigma: float = 1.0) -> th.Tensor:
+    """对单通道图像做高斯模糊 / Apply Gaussian blur to single-channel image.
+
+    Args:
+        image: (N, H, W) or (N, 1, H, W)
+        sigma: 标准差 / standard deviation
+
+    Returns:
+        同形状的模糊后图像 / blurred image of same shape
+    """
+    needs_squeeze = image.ndim == 3
+    if needs_squeeze:
+        image = image.unsqueeze(1)                          # (N, 1, H, W)
+
+    kernel = _gaussian_kernel(sigma=sigma).to(
+        device=image.device, dtype=image.dtype)
+    padding = kernel.shape[-1] // 2
+    blurred = F.conv2d(image, kernel, padding=padding)
+
+    if needs_squeeze:
+        blurred = blurred.squeeze(1)                        # (N, H, W)
+    return blurred
+
+
+def _sobel_gradient_magnitude(image: th.Tensor) -> th.Tensor:
+    """计算图像的 Sobel 梯度幅值 / Compute Sobel gradient magnitude.
+
+    用于度量 IWE 的边缘锐度（对比度）。
+    参考: Shiba et al. ECCV 2022, Section 3.2.
+
+    Args:
+        image: (N, 1, H, W) 或 (N, H, W) 单通道图像
+
+    Returns:
+        (N,) 每个样本的平均梯度幅值 / per-sample mean gradient magnitude
+    """
+    needs_squeeze = image.ndim == 3
+    if needs_squeeze:
+        image = image.unsqueeze(1)                          # (N, 1, H, W)
+
+    # Sobel 核 / Sobel kernels (3x3)
+    sobel_x = th.tensor([[-1., 0., 1.],
+                          [-2., 0., 2.],
+                          [-1., 0., 1.]], device=image.device, dtype=image.dtype)
+    sobel_y = th.tensor([[-1., -2., -1.],
+                          [0.,  0.,  0.],
+                          [1.,  2.,  1.]], device=image.device, dtype=image.dtype)
+
+    sobel_x = sobel_x.view(1, 1, 3, 3)
+    sobel_y = sobel_y.view(1, 1, 3, 3)
+
+    # 对每个 batch 样本独立卷积 / Convolve each batch sample independently
+    gx = F.conv2d(image, sobel_x, padding=1) / 8.0
+    gy = F.conv2d(image, sobel_y, padding=1) / 8.0
+
+    # 边界裁切 + 均方梯度幅值 / omit boundary + mean squared magnitude
+    gx = gx[..., 1:-1, 1:-1]
+    gy = gy[..., 1:-1, 1:-1]
+    magnitude = (gx ** 2 + gy ** 2).mean(dim=(1, 2, 3))    # (N,)
+    return magnitude
+
+
+def compute_iwe(ev_repr: th.Tensor,
+                bezier,           # BezierCurves instance
+                blur_sigma: float = 1.0) -> th.Tensor:
+    """从 voxel grid + Bezier 光流计算 IWE / Compute IWE from voxel grid + Bezier flow.
+
+    将 voxel 的每个时间切片用对应时刻的流量投影回 t=0，叠加成 IWE。
+    这是 CM loss 的核心操作，也用于可视化。
+
+    Args:
+        ev_repr:    (N, C, H, W) voxel grid（当前窗口的事件体素表示）
+        bezier:     BezierCurves 实例，上采样后，提供 get_flow_from_reference()
+        blur_sigma: 高斯模糊 sigma，0 表示不模糊
+
+    Returns:
+        iwe: (N, H, W) 图像 / Image of Warped Events
+    """
+    N, C, H, W = ev_repr.shape
+    device = ev_repr.device
+
+    # 基坐标网格（非归一化）/ base coordinate grid (unnormalized)
+    yy, xx = th.meshgrid(
+        th.arange(H, device=device, dtype=th.float32),
+        th.arange(W, device=device, dtype=th.float32),
+        indexing='ij')
+    coords0 = th.stack([xx, yy], dim=0).unsqueeze(0).expand(N, -1, -1, -1)
+    # coords0: (N, 2, H, W)
+
+    # 用于 grid_sample 的归一化因子 / normalization factors for grid_sample
+    norm_x = 2.0 / (W - 1)
+    norm_y = 2.0 / (H - 1)
+
+    iwe = th.zeros(N, H, W, device=device, dtype=ev_repr.dtype)
+
+    for c in range(C):
+        t_c = c / max(C - 1, 1)                             # 归一化时间 [0, 1]
+
+        # 查询该时刻的光流 / query flow at this timestamp
+        flow_c = bezier.get_flow_from_reference(t_c)         # (N, 2, H, W)
+
+        # 反向投影: 输出像素 (i,j) 采样输入中 (i - flow_x[i,j], j - flow_y[i,j]) 的值
+        # backward warp: p_ref ≈ p_curr - flow(p_curr, t)
+        warp_coords = coords0 - flow_c                       # (N, 2, H, W)
+
+        # 归一化到 [-1, 1] 供 grid_sample / normalize for grid_sample
+        grid = th.stack([
+            warp_coords[:, 0] * norm_x - 1.0,                # x (width dim)
+            warp_coords[:, 1] * norm_y - 1.0,                # y (height dim)
+        ], dim=-1)                                           # (N, H, W, 2)
+
+        slice_c = ev_repr[:, c:c+1, :, :]                   # (N, 1, H, W)
+        warped_c = F.grid_sample(
+            slice_c, grid,
+            mode='bilinear', padding_mode='zeros', align_corners=True
+        )                                                    # (N, 1, H, W)
+
+        iwe += warped_c.squeeze(1)                           # (N, H, W)
+
+    # 高斯模糊 / Gaussian blur
+    if blur_sigma > 0:
+        iwe = _gaussian_blur(iwe, sigma=blur_sigma)
+
+    return iwe
+
+
+def iwe_gradient_magnitude(iwe: th.Tensor) -> th.Tensor:
+    """计算 IWE 的梯度幅值（对比度指标）/ Compute IWE gradient magnitude.
+
+    返回值越高 → 边缘越清晰 → 光流越正确。
+
+    Args:
+        iwe: (N, H, W) IWE 图像
+
+    Returns:
+        (N,) 每个样本的平均梯度幅值 / per-sample mean gradient magnitude
+    """
+    return _sobel_gradient_magnitude(iwe)
+
+
+def contrast_maximization_loss(
+    ev_repr: th.Tensor,              # (N, C, H, W) 当前窗口 voxel grid
+    bezier,                          # BezierCurves 实例（上采样后）
+    blur_sigma: float = 1.0,
+) -> th.Tensor:
+    """对比度最大化损失 / Contrast Maximization loss.
+
+    参考: Shiba et al. ECCV 2022, "Secrets of Event-Based Optical Flow"
+    公式: L_cm = -gradient_magnitude(IWE)
+    最小化 L_cm = 最大化 IWE 对比度 = 光流更正确
+
+    BFlow 特有优势: Bezier 参数化提供精确的任意时刻光流，
+    比标准光流方法的匀速近似更准确。
+
+    Args:
+        ev_repr:    (N, C, H, W) 当前时间窗口的 voxel grid
+        bezier:     上采样后的 BezierCurves 实例
+        blur_sigma: 高斯模糊 sigma（默认 1.0，论文标配）
+
+    Returns:
+        标量损失 / scalar loss (负对比度，最小化 = 最大化对比度)
+    """
+    iwe = compute_iwe(ev_repr, bezier, blur_sigma=blur_sigma)
+    gradient_mag = iwe_gradient_magnitude(iwe)                # (N,)
+    loss = -gradient_mag.mean()                               # 最小化负对比度
+    return loss

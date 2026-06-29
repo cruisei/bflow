@@ -42,9 +42,14 @@ class SubSequenceGenerator:
         assert flow_dir.is_dir(), str(flow_dir)
         forward_timestamps_file = flow_dir / 'forward_timestamps.txt'
         assert forward_timestamps_file.is_file()
-        self.forward_flow_timestamps = np.loadtxt(str(forward_timestamps_file), dtype='int64', delimiter=',')
-        assert self.forward_flow_timestamps.ndim == 2
-        assert self.forward_flow_timestamps.shape[1] == 2
+        raw_timestamps = np.loadtxt(str(forward_timestamps_file), dtype='int64', delimiter=',')
+        assert raw_timestamps.ndim == 2
+        # DSEC train set uses 2 columns (from_ts, to_ts); test set uses 3 (from_ts, to_ts, file_index).
+        if raw_timestamps.shape[1] == 3:
+            self.forward_flow_timestamps = raw_timestamps[:, :2]
+        else:
+            assert raw_timestamps.shape[1] == 2, f'Expected 2 or 3 columns, got {raw_timestamps.shape[1]}'
+            self.forward_flow_timestamps = raw_timestamps
 
         # load forward optical flow paths
         forward_flow_dir = flow_dir / 'forward'

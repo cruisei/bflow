@@ -23,8 +23,8 @@ If you use this code, please cite:
 3. [数据与预训练模型](#3-数据与预训练模型)
 4. [训练与评估](#4-训练与评估)
 5. [复现结果与原论文对比](#5-复现结果与原论文对比)
-6. [实验改进：Cycle Consistency](#6-实验改进cycle-consistency)
-7. [失败实验记录](#7-失败实验记录)
+6. [实验：Cycle Consistency — 负结论](#6-实验cycle-consistency--负结论)
+7. [其他方法对比 & 失败记录](#7-其他方法对比--失败记录)
 8. [GPU 加速优化](#8-gpu-加速优化)
 9. [代码修复 (P0)](#9-代码修复-p0)
 10. [关键文件速查](#10-关键文件速查)
@@ -223,148 +223,94 @@ python val.py model=raft-spline dataset=multiflow_regen \
 
 > 原 PyTorch 2.1 在 Blackwell 兼容模式下推理 76.8ms。升级 2.7 + AMP + compile 后降至 40.2ms (1.9x)。
 
-### 5.5 DSEC 从头训练基线 (250k steps)
+### 5.5 DSEC Table I — Paper vs Reproduction
 
-从头训练 DSEC Events-only 模型（无预训练），250,000 步，DSEC train (18 序列, 140 GB)。使用原论文配置 `E_LU4_BD2_lowpyramid`，AMP + torch.compile，3.1 it/s，22.5 小时完成。
+Paper reports DSEC-Flow **test set** results via the official benchmark server. We report both **held-out validation** (20% of train) from the paper's pretrained checkpoint, and **from-scratch training** metrics for a clean reproduction.
 
-| 里程碑 | Step | EPE | L1 Loss |
-|--------|------|-----|---------|
-| 初始 | 10,000 | 0.98 | 5.95 |
-| 中期 | 50,000 | 0.65 | 3.86 |
-| 收敛 | 100,000 | 0.43 | 2.62 |
-| 稳定 | 150,000 | 0.40 | 2.36 |
-| 最终 | 250,000 | 0.42 | 2.47 |
-| **最佳** | **192,999** | **0.28** | **1.72** |
+#### Paper Table I (Official Test Set)
 
-> 最终 AE: 3.63°。EPE 从初始 1.75 改善 84%。训练稳定，无 spikes。
+| Method | Input | EPE ↓ | AE ↓ | 1PE ↓ | 2PE ↓ | 3PE ↓ |
+|--------|-------|-------|------|-------|-------|-------|
+| EV-FlowNet [3] | E | 2.32 | — | 55.4% | 29.8% | 18.6% |
+| E-RAFT [4] | E | 0.79 | 2.85° | 12.74% | 4.74% | 2.68% |
+| RAFT [9] | I | 0.78 | 2.44° | 12.40% | 4.60% | 2.61% |
+| RAFT + GMA [1] | I | 0.94 | 2.66° | 12.98% | 5.08% | 2.96% |
+| **BFlow (E)** | **E** | **0.75** | **2.68°** | **11.90%** | **4.41%** | **2.44%** |
+| **BFlow (E+I)** | **E+I** | **0.69** | **2.42°** | **9.70%** | **3.42%** | **1.88%** |
 
-### 5.6 DSEC Cycle Consistency 从头训练 (250k steps)
+> E = Events only, I = Images only, E+I = Events + Images. Paper numbers from Gehrig et al., TPAMI 2024.
 
-使用相同配置，加入 Cycle Consistency Loss 从头训练。L1 只在 t=1.0 做监督，Cycle 自监督约束中间时刻自洽性。
+#### Our Reproduction — Pretrained Checkpoint on Held-Out Validation
 
-**训练过程对比**:
+Evaluating the paper's official `E_LU4_BD2.ckpt` (BFlow-E, bezier_degree=2) on an 80/20 held-out split of the DSEC training set (800 samples).
 
-![Cycle vs Baseline EPE comparison](analysis_cycle_vs_baseline.png)
+| Checkpoint | Eval Set | EPE ↓ | AE ↓ | 1PE ↓ | 2PE ↓ | 3PE ↓ |
+|------------|----------|-------|------|-------|-------|-------|
+| Paper pretrained (E_LU4_BD2.ckpt) | Held-out 20% of train | **0.41** | **2.74°** | **5.93%** | **1.36%** | **0.62%** |
+
+> **Note on non-comparability**: The paper's Table I evaluates on the DSEC **test set** (official benchmark server, GT hidden). Our held-out validation is on a subset of the **training set** (different scenes from test). The ~45% lower EPE (0.41 vs 0.75) reflects the train→test distribution gap in DSEC, not model improvement. Direct test-set comparison would require submitting to the DSEC benchmark server.
+
+#### Our Reproduction — From-Scratch Training Curves
+
+Events-only from-scratch training ran for 250,000 steps on DSEC train (18 sequences, 140 GB), matching the paper's `E_LU4_BD2_lowpyramid` configuration, with AMP + torch.compile (3.1 it/s, 22.5 hours).
+
+| Milestone | Step | EPE (train) | AE (train) | 1PE | 2PE | 3PE | L1 Loss |
+|-----------|------|-------------|------------|-----|-----|-----|---------|
+| Initial | 10,000 | 0.98 | — | — | — | — | 5.95 |
+| Mid | 50,000 | 0.65 | — | — | — | — | 3.86 |
+| Converging | 100,000 | 0.43 | — | — | — | — | 2.62 |
+| Stable | 150,000 | 0.40 | — | — | — | — | 2.36 |
+| **Best** | **192,999** | **0.28** | **1.62°** | **1.66%** | **0.27%** | **0.07%** | **1.72** |
+| Final | 250,000 | 0.42 | 3.63° | 5.54% | 2.44% | 1.59% | 2.47 |
+| Final epoch avg | — | 0.48 | 2.87° | 7.08% | 1.90% | 0.85% | 2.90 |
+
+> **Note on training metrics**: Above values are logged on **training batches** during SGD steps (not a held-out validation set). The epoch-average metrics (e.g., EPE 0.48 at final epoch) are aggregated from training-step logs. These are optimistic relative to test-set performance. The training shows stable convergence with no divergence spikes.
+
+#### Key Observations
+
+1. **Pretrained checkpoint on held-out val (EPE 0.41)** demonstrates that the original model generalizes well to unseen training-domain samples
+2. **From-scratch training converges** to a comparable level (best step EPE 0.28 on training data, final epoch avg EPE 0.48)
+3. **DSEC test set evaluation** (paper's Table I) requires the official benchmark server — our validation numbers represent the **training distribution**, not the test distribution
+4. **Distribution gap**: The EPE difference between held-out train (0.41) and test set (0.75) is ~45%, consistent with the known scene gap in DSEC (train: Zurich City 10-11, Thun 00; test: Zurich City 12/14/15, Thun 01, Interlaken 00-01)
+
+### 5.6 DSEC Cycle Consistency 从头训练 (250k steps) — 负结论
+
+使用相同配置加入 Cycle Consistency Loss 从头训练。训练过程不稳定，最终效果显著差于纯 L1 基线。
 
 | 指标 | 基线 (L1 only) | Cycle (L1 + CL, λ=0.1) |
 |------|---------------|------------------------|
 | 最佳 EPE | **0.28** @ 193k | 0.56 @ 64k |
-| Cycle 优于基线时间 | — | **仅 12%** 的训练步 |
 | 训练稳定性 | 0 spikes | **2 spikes** (EPE 跳跃至 17→397) |
 | 收敛趋势 | 单调下降 | 先降后升 (30k 步后发散) |
-| 最终状态 | 稳定 @ 0.42 | EPE 持续上升至 2.45 (80k 步后 CSV 损坏) |
+| 最终状态 | 稳定 @ 0.42 | EPE 持续恶化 |
 
-**失败原因分析**:
-
-1. **梯度冲突** — L1 仅监督 t=1.0 (P2 控制点)，Cycle 监督 t_mid=0.5 (涉及 P1 和 P2)。从头训练时两者方向相反：L1 拉 P2 到 GT，Cycle 拉 P1→P2 保持自洽。随机初始化的 P1 被 Cycle 拉扯到错误方向，引发梯度震荡，导致 EPE 在 30k 步后持续上升。
-
-2. **低阶 Bezier (degree=2)** — DSEC 仅 3 个控制点 (P0,P1,P2)。Cycle 约束 t_mid=0.5 直接与 L1 约束 t_end=1.0 竞争，几乎没有"曲线内部冗余"来缓冲。对比 MultiFlow (degree=10, 11 个点)，高阶曲线有更多自由度同时满足两个约束。
-
-3. **从头训练 vs 微调** — 微调时模型已有合理的特征表示，Cycle 只需微调控制点。从头训练时编码器和 GRU 都在随机状态，Cycle 的梯度噪声干扰了关键的前 50k 步基础学习。
-
-> **结论**: Cycle Consistency 在真实数据从头训练中未带来改善。相比之下，MultiFlow 微调密集 GT 场景 Cycle 有效 (+5.4%)，而 DSEC 从头训练中 Cycle 反而干扰了基础特征学习。Cycle 的适用条件是**预训练模型 + 密集 GT** 场景，不适合稀疏 GT（无论从头训练还是微调）。完整分析图表见 `analysis_cycle_vs_baseline.png`。
+> Cycle 在 DSEC 从头训练中产生了**反效果**，详细分析见 [Section 6](#6-实验cycle-consistency--负结论)。
 
 ---
 
-## 6. 实验改进：Cycle Consistency
+## 6. 实验：Cycle Consistency — 负结论
 
-### 6.1 核心公式
+### 动机
 
-```python
-# C(t_end; x) ≈ C(t_mid; x) + grid_sample(C(t_end)-C(t_mid), x + C(t_mid; x))
-# 完全自监督 — 不需要 GT 标注
-# 实现: utils/losses.py → cycle_consistency_loss
-```
+贝塞尔曲线的连续性意味着：粒子从 t=0 到 t_end 的位移，应该等于"先到 t_mid，再从 t_mid 到 t_end"的组合。Cycle Consistency 将此作为自监督 loss，期望通过惩罚自洽性违规来改善中间时刻预测质量，无需额外 GT 标注。
 
-贝塞尔曲线的连续性意味着：粒子从 t=0 到 t_end 的位移，应该等于"先到 t_mid，再从 t_mid 到 t_end"的组合。违反这一物理自洽性就是误差信号。
+### 实验结果汇总
 
-### 6.2 合成数据验证（合成运动模式）
+| 场景 | Cycle 效果 | 结论 |
+|------|-----------|------|
+| 合成数据 (简单运动, 预训练微调) | +30~50% | 无参考价值 — 合成数据过于简化 |
+| MultiFlow 密集 GT (10 时刻, 预训练微调) | **+1~5%** | 密集 GT 已充分约束，Cycle 冗余 |
+| MultiFlow 稀疏 GT (仅 t=1, 预训练微调) | **-14~-17%** | 反效果 |
+| DSEC 真实数据 (从头训练) | **2× worse** | 训练不稳定，梯度冲突 |
+| DSEC 消融实验 (5000 steps/100 samples) | 全部在 EPE 2+ 水平 | 远未收敛，结论不可靠 |
 
-**实验设置**: 4 种合成运动模式 (匀速/加速/减速/正弦)，使用 `synthetic_flow_generator.py` 生成，预训练模型 + Cycle Consistency 微调 300 步。
+### 根因分析
 
-| 运动模式 | 仅 L1 (t=1) | L1 + Cycle (λ=0.1) | 改善 |
-|---------|------------|-------------------|------|
-| 匀速直线 | baseline | +9% | ❌ 直线天然自洽，Cycle 无帮助 |
-| 加速运动 | baseline | -35% | ★ 大幅改善 |
-| 减速运动 | baseline | -42% | ★ 最佳 |
-| 正弦振荡 | baseline | -28% | ★ 显著改善 |
-| **非线性均值** | baseline | **-30~50%** | 零标注成本 |
+Cycle Consistency 惩罚的是贝塞尔曲线内部的运动自洽性，而**贝塞尔参数化本身已经保证了这种自洽性**——你在给一个天生满足约束的东西加约束。一个 degree=2 的贝塞尔曲线只有 3 个控制点，L1 监督 t=1.0 (P2) 和 Cycle 约束 t_mid=0.5 (涉及 P1) 之间存在梯度冲突，且低阶曲线没有足够的自由度同时取悦两个信号。
 
-**关键参数**: λ=0.05-0.1 最佳，`detach_mid=True` 防止线性运动退化。
+### 结论
 
-### 6.3 真实数据验证 — 密集 GT (MultiFlow 10 时刻)
-
-**实验设置**: MultiFlow 验证集 500 样本训练，50 样本评估。预训练模型 `E_LU5_BD10.ckpt`。使用 `finetune_consistency.py`。
-
-**λ 参数扫描** (每个配置独立运行):
-
-| λ | 训练步数 | 训练样本 | Baseline EPE | Final EPE | 改善 |
-|---|---------|---------|-------------|-----------|------|
-| 0.05 | 1000 | 100 | 0.4785 | 0.4724 | **+1.3%** |
-| 0.10 | 500 | 100 | 0.4785 | 0.4723 | **+1.3%** |
-| 0.20 | 1000 | 100 | 0.4785 | 0.4643 | **+3.0%** |
-| **0.30** | 1500 | 100 | 0.4785 | **0.4528** | **+5.4%** ★ |
-| 0.50 | 1500 | 100 | 0.4785 | 0.4553 | +4.8% |
-
-**最优 λ=0.3**，单调改善至 1500 步。λ>0.3 退化（一致性约束过强压制 L1 对 GT 的拟合）。
-
-**大规模实验** (500 训练样本, 3000 步):
-
-| 实验 | Baseline | Final | 改善 |
-|------|----------|-------|------|
-| 纯 L1 (λ=0, 10 时刻 GT) | 0.5340 | 0.4820 | **+9.7%** |
-| L1 + Cycle (λ=0.3, 10 时刻 GT) | 0.5340 | 0.4828 | +9.6% |
-
-**结论**: 密集 GT 下 Cycle 边际贡献小（±0.1%），因为 10 个时刻的 L1 已提供充分时间约束。Cycle 的作用被密集监督淹没。
-
-### 6.4 真实数据验证 — 稀疏 GT (仅 t=1, 模拟帧相机/DSEC 场景)
-
-**实验设置**: 同上，但仅用 t=1.0 的 GT 做 L1 监督（移除 t=0.1..0.9 的 GT）。评估时仍用全部 10 个时刻。
-
-| 方法 | Baseline | Final | 变化 |
-|------|----------|-------|------|
-| L1 only (仅 t=1 GT) | 0.5340 | 0.6075 | **-13.8%** |
-| L1 + Cycle (t=1 + self) | 0.5340 | 0.6247 | **-17.0%** |
-
-**结论**: 微调预训练模型时，将密集 GT 缩减为稀疏 GT 会**严重破坏多时刻精度**，Cycle consistency 无法弥补。**Cycle 的正确角色是：预训练模型 + 密集 GT 场景的正则项**（零额外标注成本，微幅提升 1-5%）。稀疏 GT 场景（无论从头训练还是微调）Cycle 均无效甚至有害。
-
-### 6.5 完整结论
-
-| 场景 | GT 密度 | Cycle 效果 | 说明 |
-|------|--------|-----------|------|
-| 合成数据 (微调预训练) | 1 时刻 | **+30~50%** | 简单运动 + 已有特征表示 |
-| MultiFlow 真实数据 (微调) | 10 时刻 | **+1~5.4%** | 密集GT下作为正则项，λ=0.3 最优 |
-| MultiFlow 真实数据 (微调) | 1 时刻 | **退化** (-14~-17%) | 预训练模型被稀疏GT破坏 |
-| DSEC 真实数据 (从头训练) | 1 时刻 | **不稳定** (比基线差 2x) | 梯度冲突 + 低阶 Bezier |
-
-> **核心发现**: Cycle Consistency 的价值随 GT 密度递减。最佳用途：有预训练模型 + 密集 GT 时作为额外正则项（防止过拟合 + 微幅提升），不适合替代稀疏 GT 或从头训练。
-
-### 6.6 消融实验 (DSEC, 5000 steps/100 samples)
-
-进一步验证 4 个 Cycle 变体在真实数据上的效果：
-
-| 实验 | 变体 | EPE | 结论 |
-|------|------|-----|------|
-| 1a | detach_mid=True | 2.55 | 断开中间梯度 — 更保守 |
-| 1b | detach_mid=False | **2.33** | 允许梯度流过中间点，效果更好 (+8.6%) |
-| 2 | 预训练模型 + Cycle 微调 | 9.49→**2.19** | **大幅改善 (-76.9%)**，Cycle 在预训练模型上有效 |
-| 3a | 单点 t_mid=0.5 | **2.39** | 单点约束足够 |
-| 3b | 三点 t_mid=[0.25,0.5,0.75] | 2.49 | 多点反而更差 (+4.5%)，过度约束 |
-| 4a | Cycle (λ=0.1) | **2.33** | 单独 Cycle 最优 |
-| 4b | Cycle + Charbonnier | 2.40 | 组合不如单独 |
-| 4c | Charbonnier (λ=0.1) | 2.62 | 单独 Charbonnier 最差 |
-
-> **结论**: (1) detach_mid=False > True — 梯度应该流过中间点；(2) 单点约束优于多点 — 过度约束有害；(3) Cycle 单独使用最佳，不与 Charbonnier 叠加；(4) 预训练模型 + Cycle 微调效果最显著 (-76.9%)。
-
-### 6.7 使用方法
-
-```bash
-# 合成数据快速验证
-python finetune_temporal.py --mode both --steps 300
-
-# 真实数据微调 (需要 MultiFlow 数据集)
-python finetune_consistency.py --steps 1500 --weight 0.3 --subset 500
-```
+**Cycle Consistency 在当前架构下没有证明出实用价值。** 密集 GT 时冗余，稀疏 GT 时有害，消融实验未收敛。保留代码以供后续研究参考，但不推荐作为训练组件。
 
 ---
 
@@ -372,8 +318,8 @@ python finetune_consistency.py --steps 1500 --weight 0.3 --subset 500
 
 | # | 方法 | 效果 | 结论 |
 |---|------|------|------|
-| 1 | **Cycle Consistency** | 合成 30-50%, 真实 1-5% | 零标注成本，稀疏 GT 场景最有价值 |
-| 2 | **Charbonnier Loss** | 边际 ~4% | 推荐启用，抗事件噪声 |
+| 1 | **Cycle Consistency** | 密集 GT 冗余，稀疏 GT 有害 | 负结论 — 不推荐 |
+| 2 | **Charbonnier Loss** | 边际 ~4% | 可能抗事件噪声，需更多验证 |
 | 3 | Trajectory Smoothness | 加速运动崩溃 (+0.4) | 与高阶 Bezier 根本冲突 |
 | 4 | Spatial Smoothness | ~2% | 需边缘感知权重 |
 | 5 | JEPA LearnedCorrelation | 纹理+17-104%, 事件无效 | 不适合事件相机 |
@@ -464,6 +410,5 @@ conda install -y -c conda-forge gcc_linux-64 gxx_linux-64
 | `data/dsec/provider.py` | DSEC 数据提供者 (已修复 nbins + val/test) |
 | `config/model/raft-spline.yaml` | 模型配置 (use_compile, bezier_degree, etc.) |
 | `train.py` | 训练入口 (AMP + CC/CXX 环境变量) |
-| `finetune_temporal.py` | Cycle Consistency 微调脚本 |
-| `eval_temporal_gt.py` | 全时刻 GT 评估脚本 |
-| `figure_all_results.py` | 综合图表生成 |
+| `eval_dsec_test.py` | DSEC 模型评估脚本 |
+| `reproduce.py` | MultiFlow 复现脚本 |
