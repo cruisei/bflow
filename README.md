@@ -391,6 +391,12 @@ conda install -y -c conda-forge gcc_linux-64 gxx_linux-64
 
 **修复**: 从 test 目录加载序列，按奇偶索引确定性 split (偶数→val, 奇数→test)，形成完整 train/val/test 三位一体管道。
 
+### 9.4 Checkpoint 加载修复 ([visualize_flow.py](visualize_flow.py), [compare_models.py](compare_models.py))
+
+**问题**: 加载 checkpoint 时过滤了 `running_mean`/`running_var`/`num_batches_tracked`。BatchNorm 在 eval 模式下依赖这些统计量做归一化，缺失后默认 mean=0、var=1 导致特征归一化错乱，EPE 从 ~0.4 暴涨至 ~10。
+
+**修复**: 保留所有 state_dict key，仅处理 `_orig_mod.` 前缀（torch.compile 兼容），使用 `strict=False` 安全加载。
+
 ---
 
 ## 10. 关键文件速查
@@ -410,5 +416,6 @@ conda install -y -c conda-forge gcc_linux-64 gxx_linux-64
 | `data/dsec/provider.py` | DSEC 数据提供者 (已修复 nbins + val/test) |
 | `config/model/raft-spline.yaml` | 模型配置 (use_compile, bezier_degree, etc.) |
 | `train.py` | 训练入口 (AMP + CC/CXX 环境变量) |
-| `eval_dsec_test.py` | DSEC 模型评估脚本 |
 | `reproduce.py` | MultiFlow 复现脚本 |
+| `visualize_flow.py` | 光流可视化与错误分析工具 |
+| `compare_models.py` | 多模型对比分析工具 |
