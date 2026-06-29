@@ -117,8 +117,7 @@ def load_model(ckpt_path, device='cuda'):
         if not k.startswith('net.'):
             continue
         key = k[4:]
-        if 'running_mean' in key or 'running_var' in key or 'num_batches_tracked' in key:
-            continue
+        key = key.replace('._orig_mod.', '.')  # handle torch.compile wrapper
         sd[key] = v
     model.load_state_dict(sd, strict=False)
     return model
