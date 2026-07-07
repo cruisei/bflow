@@ -3,6 +3,7 @@
 用法:
     python visualize_flow.py                          # 随机 DSEC 样本，预训练模型
     python visualize_flow.py --index 42               # 指定样本索引
+    python visualize_flow.py --style paper            # 论文风格：颜色 + 运动轨迹箭头
     python visualize_flow.py --ckpt logs/.../epoch=061.ckpt  # 用自己的 checkpoint
     python visualize_flow.py --num_samples 5          # 批量生成多个样本
 
@@ -127,8 +128,47 @@ def load_model(ckpt_path, device='cuda'):
 # Visualization
 # ═══════════════════════════════════════════════════════════════════════════
 
-def visualize_sample(model, batch, device, save_path, index=0):
-    """Generate comprehensive flow visualization for one sample."""
+def draw_flow_streamlines(ax, flow_np, step=16, scale=1.0, color='white', lw=0.6, alpha=0.7):
+    """Overlay flow direction lines (streamlines) on top of a flow image.
+
+    Subsamples a regular grid and draws short line segments in the flow direction.
+    Produces the paper-style "motion trajectory" look.
+    """
+    u = flow_np[0].numpy()  # x-displacement
+    v = flow_np[1].numpy()  # y-displacement
+    H, W = u.shape
+
+    # Subsample grid
+    yy, xx = np.mgrid[step//2:H:step, step//2:W:step]
+    uu = u[yy, xx]
+    vv = v[yy, xx]
+
+    # Filter out tiny flows
+    mag = np.sqrt(uu**2 + vv**2)
+    threshold = np.percentile(mag, 10) if mag.max() > 0 else 0.1
+    keep = mag > threshold
+    xx, yy, uu, vv = xx[keep], yy[keep], uu[keep], vv[keep]
+
+    # Normalize for direction, scale by magnitude (capped)
+    mag_keep = np.sqrt(uu**2 + vv**2)
+    max_len = step * 0.8 * scale
+    mag_clipped = np.clip(mag_keep, 0, max_len * 2)
+    u_norm = uu / mag_keep * mag_clipped
+    v_norm = vv / mag_keep * mag_clipped
+
+    # Draw line segments from each seed point in the flow direction
+    for i in range(len(xx)):
+        ax.plot([xx[i], xx[i] + u_norm[i]],
+                [yy[i], yy[i] + v_norm[i]],
+                color=color, linewidth=lw, alpha=alpha, solid_capstyle='round')
+
+
+def visualize_sample(model, batch, device, save_path, index=0, style='default'):
+    """Generate comprehensive flow visualization for one sample.
+
+    Args:
+        style: 'default' (color only) or 'paper' (color + motion trajectory arrows)
+    """
     ev = batch[DL.EV_REPR].to(device)
     gt = batch[DL.FLOW].to(device)
     gt_valid = batch.get(DL.FLOW_VALID, None)
@@ -163,6 +203,9 @@ def visualize_sample(model, batch, device, save_path, index=0):
     gs = GridSpec(2, 3, figure=fig, hspace=0.25, wspace=0.25,
                   height_ratios=[1, 0.55])
 
+    show_arrows = (style == 'paper')
+    arrow_step = 20  # grid spacing for flow arrows
+
     # [0, 0] Event representation (sum over bins to show motion trail)
     ax0 = fig.add_subplot(gs[0, 0])
     ev_sum = ev_np.sum(0)  # sum over time bins → each pixel intensity shows event density
@@ -174,7 +217,9 @@ def visualize_sample(model, batch, device, save_path, index=0):
     ax1 = fig.add_subplot(gs[0, 1])
     flow_rgb = flow_to_color(pred_np)
     ax1.imshow(flow_rgb)
-    ax1.set_title('Predicted Flow', fontsize=11)
+    if show_arrows:
+        draw_flow_streamlines(ax1, pred_np, step=arrow_step, color='white', lw=0.4, alpha=0.5)
+    ax1.set_title('Predicted Flow' + (' + Trajectories' if show_arrows else ''), fontsize=11)
     ax1.axis('off')
 
     # [0, 2] GT flow
@@ -185,7 +230,9 @@ def visualize_sample(model, batch, device, save_path, index=0):
     invalid_mask = ~mask_np if mask_np is not None else np.zeros((H, W), dtype=bool)
     gt_rgb[invalid_mask] = 0.3
     ax2.imshow(gt_rgb)
-    ax2.set_title('Ground Truth Flow', fontsize=11)
+    if show_arrows:
+        draw_flow_streamlines(ax2, gt_np, step=arrow_step, color='white', lw=0.4, alpha=0.5)
+    ax2.set_title('Ground Truth Flow' + (' + Trajectories' if show_arrows else ''), fontsize=11)
     ax2.axis('off')
 
     # [1, 0] EPE heatmap
@@ -269,6 +316,9 @@ def main():
                         help='Specific sample indices (0-based)')
     parser.add_argument('--num_samples', type=int, default=1, help='Number of random samples')
     parser.add_argument('--output_dir', type=str, default='flow_vis')
+    parser.add_argument('--style', type=str, default='default',
+                        choices=['default', 'paper'],
+                        help='Visualization style: default (color only) or paper (color + motion arrows)')
     args = parser.parse_args()
 
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -298,7 +348,7 @@ def main():
         fname = out_dir / f'sample_{idx:04d}.png'
         print(f'  Sample {idx} → {fname}')
         try:
-            stats = visualize_sample(model, batch, device, fname, idx)
+            stats = visualize_sample(model, batch, device, fname, idx, style=args.style)
             results.append({'idx': idx, **stats})
         except Exception as e:
             print(f'    ERROR: {e}')

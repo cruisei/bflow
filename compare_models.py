@@ -16,7 +16,7 @@ from pathlib import Path
 from models.raft_spline.raft import RAFTSpline
 from data.dsec.provider import DatasetProvider
 from data.utils.keys import DataLoading as DL
-from visualize_flow import flow_to_color
+from visualize_flow import flow_to_color, draw_flow_streamlines
 
 DEV = 'cuda'
 DATA = '/mnt/d/DSEC'
@@ -116,18 +116,21 @@ for row, (idx, batch, vf) in enumerate(top_samples):
     valid_mask = gt_valid[0].bool() if gt_valid is not None else torch.ones_like(gt_np[0], dtype=torch.bool)
     gt_rgb[~valid_mask.numpy()] = 0.3
     ax.imshow(gt_rgb)
+    draw_flow_streamlines(ax, gt_np, step=20, color='white', lw=0.3, alpha=0.5)
     ax.set_title(f'GT Flow (valid={vf:.0%})', fontsize=10)
     ax.axis('off')
 
     # Column 1: Pretrained
     ax = fig.add_subplot(gs[row, 1])
     ax.imshow(flow_to_color(pred_p, max_flow=max_flow))
+    draw_flow_streamlines(ax, pred_p, step=20, color='white', lw=0.3, alpha=0.5)
     ax.set_title(f'Pretrained (EPE={epe_val_p:.2f})', fontsize=10)
     ax.axis('off')
 
     # Column 2: Ours
     ax = fig.add_subplot(gs[row, 2])
     ax.imshow(flow_to_color(pred_o, max_flow=max_flow))
+    draw_flow_streamlines(ax, pred_o, step=20, color='white', lw=0.3, alpha=0.5)
     ax.set_title(f'Ours 250k (EPE={epe_val_o:.2f})', fontsize=10)
     ax.axis('off')
 
